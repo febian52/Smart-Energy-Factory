@@ -1,0 +1,8 @@
+set,experiment_id,name,recall_idle_high_power,recall_spike,recall_running_no_production,fp_off
+validation,EXP-01,IF Baseline Re-trained,1.0,0.9532710280373832,0.6019862490450726,0
+validation,EXP-02,IF + Domain Filter Off,1.0,0.9532710280373832,0.6019862490450726,0
+validation,EXP-03,Contextual Rule-Only Baseline,1.0,0.4180118946474087,0.6019862490450726,0
+validation,EXP-04,Causal IF (Interval-Level),1.0,0.9957519116397621,0.0,0
+validation,EXP-05,Hybrid IF + Domain Rules,1.0,0.9532710280373832,0.6019862490450726,0
+test,EXP-01,IF Baseline Re-trained,1.0,0.9659090909090909,0.5911230665770006,0
+test,EXP-05,Hybrid IF + Domain Rules,1.0,0.9659090909090909,0.5911230665770006,0

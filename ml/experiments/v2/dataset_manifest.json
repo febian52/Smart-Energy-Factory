@@ -1,0 +1,85 @@
+{
+  "exported_at_utc": "2026-11-30T17:53:19.818710+00:00",
+  "mongo_uri": "mongodb://localhost:27017",
+  "database": "smart_energy",
+  "collections": {
+    "machines": 12,
+    "energy_readings": 622080,
+    "production_logs": 6480,
+    "waste_labels": 25250
+  },
+  "energy_readings": {
+    "timestamp_min_utc": "2026-01-01T00:00:00+00:00",
+    "timestamp_max_utc": "2026-06-29T23:55:00+00:00",
+    "duration_days": 180.0,
+    "machines": [
+      "M01",
+      "M02",
+      "M03",
+      "M04",
+      "M05",
+      "M06",
+      "M07",
+      "M08",
+      "M09",
+      "M10",
+      "M11",
+      "M12"
+    ],
+    "n_machines": 12,
+    "duplicate_machine_timestamp_pairs": 0,
+    "status_distribution": {
+      "running": 345040,
+      "off": 185184,
+      "idle": 91856
+    },
+    "per_machine_unique_timestamps": {
+      "M01": 51840,
+      "M02": 51840,
+      "M03": 51840,
+      "M04": 51840,
+      "M05": 51840,
+      "M06": 51840,
+      "M07": 51840,
+      "M08": 51840,
+      "M09": 51840,
+      "M10": 51840,
+      "M11": 51840,
+      "M12": 51840
+    }
+  },
+  "waste_labels": {
+    "total": 25250,
+    "waste_type_distribution": {
+      "idle_high_power": 11505,
+      "running_no_production": 7844,
+      "spike": 5901
+    }
+  },
+  "split": {
+    "split_strategy": "chronological_half_open_60_20_20",
+    "timestamp_min_utc": "2026-01-01T00:00:00+00:00",
+    "timestamp_max_utc": "2026-06-29T23:55:00+00:00",
+    "train_start_utc": "2026-01-01T00:00:00+00:00",
+    "train_end_utc": "2026-04-19T00:00:00+00:00",
+    "val_start_utc": "2026-04-19T00:00:00+00:00",
+    "val_end_utc": "2026-05-25T00:00:00+00:00",
+    "test_start_utc": "2026-05-25T00:00:00+00:00",
+    "test_end_utc": "2026-06-30T00:00:00+00:00",
+    "n_train": 373248,
+    "n_val": 124416,
+    "n_test": 124416,
+    "n_train_per_machine": 31104,
+    "n_val_per_machine": 10368,
+    "n_test_per_machine": 10368,
+    "total": 622080,
+    "note": "Half-open intervals [start, end). Test set LOCKED. Do not use for fitting, threshold selection, or model selection."
+  },
+  "files": {
+    "energy_readings": "data/energy_readings.parquet",
+    "production_logs": "data/production_logs.parquet",
+    "waste_labels": "data/waste_labels.parquet",
+    "machines": "data/machines.parquet",
+    "split_metadata": "split_metadata.json"
+  }
+}

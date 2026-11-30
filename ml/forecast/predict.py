@@ -10,6 +10,7 @@ Strategi DIRECT: seluruh horizon diprediksi sekaligus dari history yang sudah di
 (tanpa rekursi), jadi cepat (puluhan ms) dan error tidak menumpuk.
 Prediksi dibatasi ke rentang 0 .. rated_power_kw mesin.
 """
+import os
 from pathlib import Path
 
 import joblib
@@ -18,14 +19,39 @@ import pandas as pd
 
 from ml.forecast.features import HISTORY_H, MAX_H, build_features
 
-MODEL_PATH = Path(__file__).resolve().parents[1] / "models" / "forecast.pkl"
+MODEL_DIR = Path(__file__).resolve().parents[1]
+MODEL_PATH_V1 = MODEL_DIR / "models" / "forecast.pkl"
+MODEL_PATH_V2 = MODEL_DIR / "experiments" / "v2" / "forecast_v2.pkl"
+
 _bundle = None
+_loaded_version = None
+
+
+def get_active_model_version() -> str:
+    return os.environ.get("ML_MODEL_VERSION", "v1").strip().lower()
 
 
 def _load():
-    global _bundle
-    if _bundle is None:
-        _bundle = joblib.load(MODEL_PATH)
+    global _bundle, _loaded_version
+    current_version = get_active_model_version()
+    if _bundle is None or _loaded_version != current_version:
+        if current_version == "v2" and MODEL_PATH_V2.exists():
+            payload = joblib.load(MODEL_PATH_V2)
+            # Normalisasi payload V2 agar kompatibel dengan V1
+            _bundle = {
+                "model": payload.get("estimator") or payload.get("model"),
+                "features": payload.get("feature_names") or payload.get("features"),
+                "machine_map": payload["machine_map"],
+                "rated_kw": payload["rated_kw"],
+                "version": "v2",
+                "model_name": payload.get("model_name", "XGBoost V2")
+            }
+            _loaded_version = "v2"
+        else:
+            _bundle = joblib.load(MODEL_PATH_V1)
+            _bundle["version"] = "v1"
+            _loaded_version = "v1"
+
         try:
             _bundle["model"].set_params(n_jobs=1)  # inferensi baris sedikit: tanpa overhead thread
         except Exception:

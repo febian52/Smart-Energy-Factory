@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from typing import Any, Optional
 import joblib
@@ -5,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-MODEL_PATH = ROOT_DIR / "ml" / "models" / "anomaly.pkl"
+MODEL_PATH_V1 = ROOT_DIR / "ml" / "models" / "anomaly.pkl"
+MODEL_PATH_V2 = ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_v2.pkl"
 
 STATUS_MAP = {
     "off": 0,
@@ -14,12 +16,24 @@ STATUS_MAP = {
 }
 
 
+def get_active_model_version() -> str:
+    return os.environ.get("ML_MODEL_VERSION", "v1").strip().lower()
+
+
 def _load_artifact() -> dict[str, Any]:
-    if not MODEL_PATH.exists():
+    version = get_active_model_version()
+    if version == "v2" and MODEL_PATH_V2.exists():
+        payload = joblib.load(MODEL_PATH_V2)
+        payload["version"] = "v2"
+        return payload
+
+    if not MODEL_PATH_V1.exists():
         raise FileNotFoundError(
-            f"Model tidak ditemukan di {MODEL_PATH}. Jalankan ml/anomaly/train.py terlebih dahulu."
+            f"Model tidak ditemukan di {MODEL_PATH_V1}. Jalankan ml/anomaly/train.py terlebih dahulu."
         )
-    return joblib.load(MODEL_PATH)
+    data = joblib.load(MODEL_PATH_V1)
+    data["version"] = "v1"
+    return data
 
 
 def _derive_shift(hour_series: pd.Series) -> pd.Series:
@@ -170,31 +184,61 @@ def detect_waste(
     )
     filtered["status_encoded"] = status_lower.map(STATUS_MAP).fillna(1)
 
-    status_med = filtered.groupby(["machine_id", "status"])["power_ratio"].transform("median")
-    filtered["ratio_excess"] = filtered["power_ratio"] - status_med
-    filtered["idle_excess"] = np.where(
-        (status_lower == "idle") & (filtered["power_ratio"] > 0.25),
-        filtered["power_ratio"] - 0.10,
-        0.0,
-    )
-    filtered["spike_excess"] = np.where(
-        filtered["power_ratio"] > 1.0,
-        filtered["power_ratio"] - 1.0,
-        0.0,
-    )
-    filtered["no_prod_running"] = np.where(
-        (status_lower == "running") & (filtered["units_produced"] <= 0),
-        1.0,
-        0.0,
-    )
-
     artifact = _load_artifact()
-    model = artifact["model"]
-    feature_cols: list[str] = artifact["feature_cols"]
+    is_v2 = artifact.get("version") == "v2"
 
-    X = filtered[feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0)
-    preds = model.predict(X)
-    anomalies = filtered[preds == -1]
+    if is_v2:
+        train_meds = artifact.get("train_medians", {})
+        glob_med = artifact.get("global_train_median", 0.1)
+        meds = filtered.apply(lambda r: train_meds.get((r["machine_id"], r["status"]), glob_med), axis=1)
+        filtered["ratio_excess"] = (filtered["power_ratio"] - meds).clip(lower=0)
+        filtered["idle_excess"] = np.where(
+            status_lower == "idle", np.maximum(0, filtered["power_ratio"] - 0.20), 0.0
+        )
+        filtered["spike_excess"] = np.where(
+            status_lower == "running", np.maximum(0, filtered["power_ratio"] - 1.10), 0.0
+        )
+        filtered["no_prod_running"] = np.where(
+            (status_lower == "running") & (filtered["units_produced"] <= 0), 1.0, 0.0
+        )
+        model = artifact["base_estimator"]
+        feature_cols: list[str] = artifact["feature_names"]
+        X = filtered[feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0)
+        raw_preds = (model.predict(X) == -1)
+
+        rules = artifact.get("rules", {})
+        idle_th = rules.get("idle_high_power_threshold", 0.25)
+        rule_idle = (status_lower == "idle") & (filtered["power_ratio"] >= idle_th)
+        rule_noprod = (status_lower == "running") & (filtered["units_produced"] <= 0)
+        rule_spike = (status_lower == "running") & (filtered["power_ratio"] >= rules.get("spike_power_ratio_threshold", 1.25))
+
+        is_anom = rule_idle | rule_noprod | (raw_preds & (status_lower == "running")) | rule_spike
+        if rules.get("status_off_is_normal", True):
+            is_anom = is_anom & (status_lower != "off")
+        anomalies = filtered[is_anom]
+    else:
+        status_med = filtered.groupby(["machine_id", "status"])["power_ratio"].transform("median")
+        filtered["ratio_excess"] = filtered["power_ratio"] - status_med
+        filtered["idle_excess"] = np.where(
+            (status_lower == "idle") & (filtered["power_ratio"] > 0.25),
+            filtered["power_ratio"] - 0.10,
+            0.0,
+        )
+        filtered["spike_excess"] = np.where(
+            filtered["power_ratio"] > 1.0,
+            filtered["power_ratio"] - 1.0,
+            0.0,
+        )
+        filtered["no_prod_running"] = np.where(
+            (status_lower == "running") & (filtered["units_produced"] <= 0),
+            1.0,
+            0.0,
+        )
+        model = artifact["model"]
+        feature_cols: list[str] = artifact["feature_cols"]
+        X = filtered[feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0)
+        preds = model.predict(X)
+        anomalies = filtered[preds == -1]
 
     results: list[dict[str, Any]] = []
     for _, row in anomalies.iterrows():

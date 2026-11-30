@@ -1,0 +1,23 @@
+{
+  "experiment_date": "2026-11-30T18:04:12.771595+00:00",
+  "split_strategy": "chronological_half_open_60_20_20",
+  "best_experiment": "EXP-05",
+  "model_artifact": "anomaly_v2.pkl",
+  "validation_summary": {
+    "best_f1": 0.9048907388137357,
+    "best_precision": 0.9278702518139138,
+    "best_recall": 0.8830219333874898
+  },
+  "test_summary": {
+    "baseline_f1": 0.7977743318434735,
+    "selected_f1": 0.8591355599214145,
+    "f1_improvement": 0.06136122807794109
+  },
+  "artifacts": [
+    "anomaly_v2.pkl",
+    "anomaly_validation_results.csv",
+    "anomaly_test_results.csv",
+    "anomaly_confusion_matrix.json",
+    "anomaly_per_class_metrics.csv"
+  ]
+}

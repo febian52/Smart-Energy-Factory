@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import os
 from typing import Optional
 from fastapi import APIRouter, Query
 from database.db import get_db
@@ -7,6 +8,17 @@ from pydantic import BaseModel
 
 router = APIRouter()
 TARIF_PER_KWH = 1500  # Rp per kWh (asumsi), sebutkan di artikel
+
+
+@router.get("/model-info")
+def model_info():
+    version = os.environ.get("ML_MODEL_VERSION", "v1").strip().lower()
+    return {
+        "status": "ok",
+        "active_model_version": version,
+        "anomaly_model": "Hybrid Isolation Forest + Domain Rules (EXP-05)" if version == "v2" else "Isolation Forest V1 Baseline",
+        "forecast_model": "XGBoost Direct Multi-Horizon Re-trained (F-EXP-04)" if version == "v2" else "XGBoost V1 Baseline",
+    }
 
 
 @router.get("/machines")

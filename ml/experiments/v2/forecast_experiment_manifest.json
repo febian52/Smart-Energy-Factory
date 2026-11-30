@@ -1,0 +1,87 @@
+{
+  "experiment_date": "2026-11-30T18:17:43.329884+00:00",
+  "split_strategy": "chronological_half_open_60_20_20",
+  "hourly_observations_total": 51840,
+  "selected_model": "F-EXP-04",
+  "validation_results": [
+    {
+      "MAE": 6.0825448073217006,
+      "RMSE": 11.383991288208918,
+      "MAPE_%": 32.76222455858209,
+      "WAPE_%": 29.389213564555945,
+      "experiment_id": "F-EXP-04",
+      "name": "XGBoost V1 Baseline",
+      "train_time_s": 13.344635725021362,
+      "infer_time_s": 0.2663743495941162
+    },
+    {
+      "MAE": 6.499462849427154,
+      "RMSE": 12.30318152373398,
+      "MAPE_%": 34.345087371117074,
+      "WAPE_%": 31.403648931082902,
+      "experiment_id": "F-EXP-05",
+      "name": "Improved XGBoost V2",
+      "train_time_s": 17.167295694351196,
+      "infer_time_s": 0.20264792442321777
+    },
+    {
+      "MAE": 7.391057835152456,
+      "RMSE": 17.0497887907527,
+      "MAPE_%": 43.83620124750005,
+      "WAPE_%": 35.711595075109095,
+      "experiment_id": "F-EXP-01",
+      "name": "Seasonal Naive (168h)",
+      "train_time_s": 0.0,
+      "infer_time_s": 0.0010325908660888672
+    },
+    {
+      "MAE": 8.529752418593489,
+      "RMSE": 14.182429604837235,
+      "MAPE_%": 42.90269437458144,
+      "WAPE_%": 41.213459731702926,
+      "experiment_id": "F-EXP-02",
+      "name": "Linear Regression",
+      "train_time_s": 0.26799583435058594,
+      "infer_time_s": 0.010912895202636719
+    }
+  ],
+  "test_results": [
+    {
+      "MAE": 6.745371674431847,
+      "RMSE": 12.162157962107905,
+      "MAPE_%": 35.2638025493403,
+      "WAPE_%": 32.07414207817955,
+      "experiment_id": "F-EXP-04",
+      "name": "XGBoost V1 Baseline",
+      "n_samples": 58464,
+      "infer_time_s": 0.18437433242797852
+    },
+    {
+      "MAE": 7.2409731982644026,
+      "RMSE": 13.1648624208047,
+      "MAPE_%": 37.283222831843176,
+      "WAPE_%": 34.430719959546856,
+      "experiment_id": "F-EXP-05",
+      "name": "Improved XGBoost V2",
+      "n_samples": 58464,
+      "infer_time_s": 0.2044086456298828
+    },
+    {
+      "MAE": 7.357672552423359,
+      "RMSE": 16.75672803162108,
+      "MAPE_%": 44.22444736694846,
+      "WAPE_%": 34.98562365446318,
+      "experiment_id": "F-EXP-01",
+      "name": "Seasonal Naive (168h)",
+      "n_samples": 58464,
+      "infer_time_s": 0.05
+    }
+  ],
+  "artifacts": [
+    "forecast_v2.pkl",
+    "forecast_validation_results.csv",
+    "forecast_test_results.csv",
+    "forecast_horizon_metrics.csv",
+    "forecast_machine_metrics.csv"
+  ]
+}
