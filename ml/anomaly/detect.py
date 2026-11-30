@@ -199,10 +199,18 @@ def detect_waste(
         filtered["power_kw"] / filtered["rated_power_kw"],
         0.0,
     )
-    filtered["status_encoded"] = status_lower.map(STATUS_MAP).fillna(1)
-
     artifact = _load_artifact()
     is_v2 = artifact.get("version") == "v2"
+
+    if is_v2:
+        if "status_map" not in artifact or not isinstance(artifact["status_map"], dict):
+            raise ValueError(
+                "Artefak model Anomaly V2 wajib memiliki dictionary 'status_map' valid untuk mencegah training-serving skew."
+            )
+        status_map = artifact["status_map"]
+    else:
+        status_map = STATUS_MAP
+    filtered["status_encoded"] = status_lower.map(status_map).fillna(1)
 
     if is_v2:
         train_meds = artifact.get("train_medians", {})

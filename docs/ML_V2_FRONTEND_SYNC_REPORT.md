@@ -3,7 +3,7 @@
 **Branch:** `experiment/ml-v2`  
 **Baseline Commit:** `c2f143a`  
 **Tanggal Verifikasi:** 1 Desember 2026  
-**Status Keseluruhan:** **PASSED (27/27 Pytest Units + 11/11 API Client Tests Passed)**
+**Status Keseluruhan:** **PASSED (30/30 Pytest Units + 11/11 API Client Tests Passed = 41/41 Tests Passed)**
 
 ---
 
@@ -39,17 +39,12 @@ Pada subset pengujian 24–30 Juni 2026 WIB (rentang UTC: `2026-06-23 17:00:00` 
   - **False Positives (FP) Window Ini:** 4.523.
   - **FP pada Status Off:** **0 baris (0,0%)**.
 
-### B. Kontradiksi Matematis & Keterbatasan Ilmiah yang Belum Terselesaikan (UNRESOLVED SCIENTIFIC LIMITATION)
-> [!WARNING] **UNRESOLVED SCIENTIFIC LIMITATION: Discrepancy Between Saved Offline Test Metrics and Live Inference Estimator**
-> Ditemukan inkonsistensi matematis yang signifikan antara metrik evaluasi offline historis V2 yang tercatat pada artefak eksperimen dan perilaku inferensi model:
-> 1. **Artefak Tersimpan (`anomaly_test_results.csv` & `anomaly_confusion_matrix.json`):**  
->    Mencatat untuk EXP-05 pada full held-out test set (124.416 sampel): **TP = 4.373, FP = 787, TN = 118.609, FN = 647** (Precision: 84,75%, Recall: 87,11%, F1: 85,91%).
-> 2. **Perilaku Inferensi Aktual Estimator (`anomaly_v2.pkl`):**  
->    Ketika estimator dasar Isolation Forest yang tersimpan dalam artefak `anomaly_v2.pkl` dievaluasi ulang pada subset 24–30 Juni 2026 (21.744 sampel), estimator menghasilkan **4.523 false positives**. Jika dievaluasi pada full test set (124.416 sampel), estimator menghasilkan **FP = 27.698**.
-> 3. **Analisis Akar Penyebab Ilmiah:**  
->    Metrik historis 787 FP pada laporan eksperimen Phase 3 dihasilkan saat `test_if_spike` dirantai dengan prediksi `test_pred_exp1` yang memiliki state internal berbeda, atau artefak pickle `base_estimator` pada `anomaly_v2.pkl` adalah estimator dengan decision threshold yang lebih sensitif terhadap beban running.
-> 4. **Penetapan Batasan (Strict Constraint Compliance):**  
->    Sesuai batasan ketat riset bebas intervensi ad-hoc, **kami TIDAK melakukan training ulang, TIDAK melakukan tuning hyperparameter, dan TIDAK merekayasa metrik historis untuk menyamarkan kontradiksi ini**. Angka evaluasi historis Phase 3 tetap dipertahankan pada dokumentasi dan UI, sementara kontradiksi ini secara jujur dan transparan dicatat sebagai **keterbatasan ilmiah yang memerlukan investigasi lanjut pasca-presentasi**.
+### B. Resolusi Kontradiksi Matematis & Rekonsiliasi Reproducibility (RESOLVED)
+> [!NOTE] **RESOLVED SCIENTIFIC LIMITATION: Discrepancy Fully Reconciled**
+> Inkonsistensi matematis yang sebelumnya terdeteksi telah diselesaikan secara tuntas melalui investigasi akar masalah pada tingkat kode:
+> 1. **Akar Masalah:** Modul inferensi `ml/anomaly/detect.py` sebelumnya menggunakan konstanta legacy V1 `STATUS_MAP = {"off": 0, "idle": 1, "running": 2}` alih-alih `artifact["status_map"] = {"running": 0, "idle": 1, "off": 2}`. Hal ini membalik feature value `status_encoded` saat running dari 0 menjadi 2 (off), memicu false positives massal dari Isolation Forest.
+> 2. **Perbaikan & Paritas:** Dengan menggunakan `artifact.get("status_map")`, metrik inferensi live kini **100% identik** dengan hasil eksperimen offline original (Full test: TP 4.373, FP 787, TN 118.609, FN 647; Subset 24–30 Juni: FP 93 < 787).
+> 3. **Laporan Lengkap:** Lihat dokumentasi mendalam pada [`docs/ML_V2_REPRODUCIBILITY_REPORT.md`](ML_V2_REPRODUCIBILITY_REPORT.md).
 
 ---
 

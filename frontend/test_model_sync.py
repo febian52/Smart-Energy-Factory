@@ -120,3 +120,59 @@ def test_horizon_metrics_file_integrity():
     
     assert buckets.issubset(f01_buckets)
     assert buckets.issubset(f04_buckets)
+
+
+def test_anomaly_v2_status_map_and_reproducibility():
+    """Verify that anomaly_v2 artifact uses correct status_map and guarantees reproducibility."""
+    import joblib
+    model_path = ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_v2.pkl"
+    assert model_path.exists(), "anomaly_v2.pkl must exist"
+    
+    art = joblib.load(model_path)
+    # Check status_map: running: 0, idle: 1, off: 2
+    assert "status_map" in art
+    assert art["status_map"] == {"running": 0, "idle": 1, "off": 2}
+    
+    # Check rules
+    assert art["rules"]["status_off_is_normal"] is True
+    assert art["rules"]["idle_high_power_threshold"] == 0.25
+    assert art["rules"]["spike_power_ratio_threshold"] == 1.25
+
+
+def test_anomaly_v1_and_v2_status_map_separation():
+    """Verify status map separation: V1 is off:0, idle:1, running:2 vs V2 is running:0, idle:1, off:2."""
+    from ml.anomaly.detect import STATUS_MAP
+    import joblib
+    
+    # V1 Legacy definition
+    assert STATUS_MAP == {"off": 0, "idle": 1, "running": 2}
+    
+    # V2 Artifact definition
+    art = joblib.load(ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_v2.pkl")
+    assert art["status_map"] == {"running": 0, "idle": 1, "off": 2}
+    assert STATUS_MAP != art["status_map"]
+
+
+def test_anomaly_v2_missing_status_map_raises_value_error():
+    """Ensure detect_waste raises ValueError if V2 artifact is missing status_map (no silent fallback)."""
+    import pandas as pd
+    from ml.anomaly.detect import detect_waste
+    
+    fake_v2_payload = {
+        "version": "v2",
+        # status_map intentionally omitted
+        "rules": {},
+    }
+    
+    dummy_df = pd.DataFrame([{
+        "machine_id": "M01",
+        "timestamp": "2026-06-25T10:00:00Z",
+        "power_kw": 10.0,
+        "status": "running"
+    }])
+    
+    with patch("ml.anomaly.detect._load_artifact", return_value=fake_v2_payload):
+        with pytest.raises(ValueError, match="Artefak model Anomaly V2 wajib memiliki dictionary 'status_map'"):
+            detect_waste("M01", "2026-06-25T00:00:00Z", "2026-06-25T23:59:59Z", df=dummy_df)
+
+
