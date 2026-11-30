@@ -30,6 +30,11 @@ try:
         format_id_currency,
         create_status_donut,
     )
+    from frontend.metrics import (
+        compute_utilization,
+        compute_data_coverage,
+        compute_status_distribution,
+    )
 except ImportError:
     from api_client import (
         get_summary,
@@ -45,6 +50,11 @@ except ImportError:
         format_id_num,
         format_id_currency,
         create_status_donut,
+    )
+    from metrics import (
+        compute_utilization,
+        compute_data_coverage,
+        compute_status_distribution,
     )
 
 try:
@@ -243,8 +253,10 @@ if all_readings:
     max_power = float(hourly_total["power_kw"].max()) if not hourly_total.empty else 0.0
     avg_power = float(hourly_total["power_kw"].mean()) if not hourly_total.empty else 0.0
 
-    # Utilisasi daya = avg_power / total_rated_kw * 100
-    utilisasi_pct = (avg_power / total_rated_kw * 100) if total_rated_kw > 0 else 0.0
+    # Kalkulasi Utilisasi Daya melalui modul produksi frontend.metrics
+    util_res = compute_utilization(avg_power, cur_power, total_rated_kw)
+    utilisasi_pct = util_res["avg_utilisasi_pct"] if util_res["is_valid"] else 0.0
+    cur_utilisasi_pct = util_res["cur_utilisasi_pct"] if util_res["is_valid"] else 0.0
 
     # Perhitungan Delta Konsumsi: Membandingkan dua hari WIB LENGKAP (24 jam penuh) terakhir
     df_readings["hour_int"] = df_readings["timestamp_wib"].dt.hour
@@ -273,23 +285,62 @@ if all_readings:
     else:
         delta_html = '<span style="color:#6B7280; font-size:12px;">—</span>'
 
-    # Proporsi Running vs Idle vs Off dari total energi terbaca
-    run_kwh = float(df_readings[df_readings["status"] == "running"]["energy_kwh"].sum())
-    idle_kwh = float(df_readings[df_readings["status"] == "idle"]["energy_kwh"].sum())
-    off_kwh = float(df_readings[df_readings["status"] == "off"]["energy_kwh"].sum())
-    tot_status_kwh = total_kwh if total_kwh > 0 else (run_kwh + idle_kwh + off_kwh)
-    pct_run_val = (run_kwh / tot_status_kwh * 100) if tot_status_kwh > 0 else 0.0
-    pct_idle_val = (idle_kwh / tot_status_kwh * 100) if tot_status_kwh > 0 else 0.0
-    pct_off_val = (off_kwh / tot_status_kwh * 100) if tot_status_kwh > 0 else 0.0
+    # Kalkulasi Status Operasional (Energi vs Durasi) melalui modul produksi
+    status_res = compute_status_distribution(df_readings)
+    run_kwh = status_res["energy_kwh"]["running"]
+    idle_kwh = status_res["energy_kwh"]["idle"]
+    off_kwh = status_res["energy_kwh"]["off"]
+    pct_run_val = status_res["energy_pct"]["running"]
+    pct_idle_val = status_res["energy_pct"]["idle"]
+    pct_off_val = status_res["energy_pct"]["off"]
+
+    run_readings = status_res["time_readings"]["running"]
+    idle_readings = status_res["time_readings"]["idle"]
+    off_readings = status_res["time_readings"]["off"]
+    pct_run_time = status_res["time_pct"]["running"]
+    pct_idle_time = status_res["time_pct"]["idle"]
+    pct_off_time = status_res["time_pct"]["off"]
+
+    # Kalkulasi Cakupan Data melalui modul produksi
+    n_machines_obs = int(df_readings["machine_id"].nunique())
+    coverage_res = compute_data_coverage(df_readings, query_start_wib, query_end_wib, n_machines_obs)
+    actual_min_wib = coverage_res["actual_min_wib"]
+    actual_max_wib = coverage_res["actual_max_wib"]
+    actual_unique = coverage_res["actual_unique"]
+    expected_readings = coverage_res["expected_readings"]
+    missing_readings = coverage_res["total_missing"]
+    missing_mid_period = coverage_res["missing_mid_period"]
+    missing_outside_dataset = coverage_res["missing_outside_dataset"]
+    coverage_pct = coverage_res["coverage_pct"]
+    data_ends_early = coverage_res["data_ends_early"]
+    unique_obs_hours = coverage_res["unique_obs_hours"]
+    requested_days = (query_end_wib.date() - query_start_wib.date()).days + 1
 
 else:
     period_str = f"{default_start_wib.strftime('%d %b %Y').upper()} – {default_end_wib.strftime('%d %b %Y').upper()} (WIB)"
     total_kwh, cost_rp = 0.0, 0
     hourly_total = pd.DataFrame()
     cur_power, min_power, max_power, avg_power = 0.0, 0.0, 0.0, 0.0
+    util_res = compute_utilization(0.0, 0.0, total_rated_kw)
     utilisasi_pct = 0.0
+    cur_utilisasi_pct = 0.0
     run_kwh, idle_kwh, off_kwh = 0.0, 0.0, 0.0
     pct_run_val, pct_idle_val, pct_off_val = 0.0, 0.0, 0.0
+    total_readings_count = 0
+    run_readings, idle_readings, off_readings = 0, 0, 0
+    pct_run_time, pct_idle_time, pct_off_time = 0.0, 0.0, 0.0
+    actual_min_wib, actual_max_wib = None, None
+    actual_unique = 0
+    n_machines_obs = len(machines) if machines else 12
+    requested_days = (query_end_wib.date() - query_start_wib.date()).days + 1
+    coverage_res = compute_data_coverage(pd.DataFrame(), query_start_wib, query_end_wib, n_machines_obs)
+    expected_readings = coverage_res["expected_readings"]
+    missing_readings = coverage_res["total_missing"]
+    missing_mid_period = 0
+    missing_outside_dataset = expected_readings
+    coverage_pct = 0.0
+    data_ends_early = False
+    unique_obs_hours = 0
     delta_html = '<span style="color:#6B7280; font-size:12px;">—</span>'
 
 
@@ -298,7 +349,7 @@ else:
 # ---------------------------------------------------------------------------
 st.markdown(
     f"""
-    <div style="margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #E5E8EF;">
+    <div style="margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #E5E8EF;">
         <h1 style="color: #111827; font-size: 1.55rem; font-weight: 700; margin: 0 0 4px 0; letter-spacing: -0.02em;">
             Energy Dashboard Overview
         </h1>
@@ -312,6 +363,70 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# ---------------------------------------------------------------------------
+# AUD-02 FIX: Informasi Cakupan Data (Data Coverage Indicator)
+# ---------------------------------------------------------------------------
+if coverage_pct < 100.0:
+    if missing_outside_dataset > 0 and missing_mid_period == 0:
+        reason_desc = (
+            f"Seluruh kekurangan pembacaan ({format_id_num(missing_outside_dataset, 0)} data) berada di luar batas akhir "
+            f"dataset simulasi historis (berakhir {actual_max_wib.strftime('%d %b %Y %H:%M')} WIB), "
+            f"tanpa ada data yang hilang di tengah periode pengamatan."
+        )
+    elif missing_mid_period > 0:
+        reason_desc = (
+            f"Terdeteksi {format_id_num(missing_mid_period, 0)} data hilang di tengah periode pengamatan "
+            f"dan {format_id_num(missing_outside_dataset, 0)} data di luar cakupan rentang dataset."
+        )
+    else:
+        reason_desc = "Terdapat data yang belum lengkap pada rentang pengamatan yang diminta."
+
+    st.warning(
+        f"⚠️ **Cakupan Data Parsial ({format_id_num(coverage_pct, 2)}%):** "
+        f"Tersedia {format_id_num(actual_unique, 0)} dari {format_id_num(expected_readings, 0)} pembacaan yang diharapkan "
+        f"({format_id_num(missing_readings, 0)} data tidak tersedia). "
+        f"Durasi pengamatan: {unique_obs_hours} jam. {reason_desc}",
+        icon="⚠️",
+    )
+
+with st.expander("ℹ️ Detail Audit Cakupan Data & Rentang Pengamatan", expanded=False):
+    cov_c1, cov_c2, cov_c3, cov_c4 = st.columns(4)
+    with cov_c1:
+        st.markdown(
+            f"<div style='font-size:12px; color:#6B7280;'>Rentang Diminta (WIB)</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#111827;'>{query_start_wib.strftime('%d %b %Y')} – {query_end_wib.strftime('%d %b %Y')}</div>"
+            f"<div style='font-size:12px; color:#6B7280; margin-top:8px;'>Rentang Riil Tersedia (WIB)</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#1D6FF2;'>{actual_min_wib.strftime('%d %b %Y %H:%M') if actual_min_wib else '—'} s.d. {actual_max_wib.strftime('%d %b %Y %H:%M') if actual_max_wib else '—'}</div>",
+            unsafe_allow_html=True,
+        )
+    with cov_c2:
+        st.markdown(
+            f"<div style='font-size:12px; color:#6B7280;'>Expected Readings</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#111827;'>{format_id_num(expected_readings, 0)}</div>"
+            f"<div style='font-size:11px; color:#9CA3AF;'>({requested_days} hari × 288 interval × {n_machines_obs} mesin)</div>"
+            f"<div style='font-size:12px; color:#6B7280; margin-top:6px;'>Actual Unique Readings</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#111827;'>{format_id_num(actual_unique, 0)}</div>",
+            unsafe_allow_html=True,
+        )
+    with cov_c3:
+        st.markdown(
+            f"<div style='font-size:12px; color:#6B7280;'>Rincian Data Belum Ada</div>"
+            f"<div style='font-size:12px; color:#EF4444;'><b>{format_id_num(missing_outside_dataset, 0)}</b> di luar batas dataset</div>"
+            f"<div style='font-size:12px; color:{'#10B981' if missing_mid_period == 0 else '#EF4444'};'><b>{format_id_num(missing_mid_period, 0)}</b> hilang di tengah periode</div>"
+            f"<div style='font-size:12px; color:#6B7280; margin-top:6px;'>Cakupan Data (Coverage)</div>"
+            f"<div style='font-size:13px; font-weight:700; color:{'#10B981' if coverage_pct >= 100 else '#F59E0B'};'>{format_id_num(coverage_pct, 2)}%</div>",
+            unsafe_allow_html=True,
+        )
+    with cov_c4:
+        st.markdown(
+            f"<div style='font-size:12px; color:#6B7280;'>Durasi Pengamatan</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#111827;'>{unique_obs_hours} jam</div>"
+            f"<div style='font-size:12px; color:#6B7280; margin-top:8px;'>Rata-rata Daya Terhitung</div>"
+            f"<div style='font-size:13px; font-weight:700; color:#111827;'>{format_id_num(avg_power, 1)} kW</div>"
+            f"<div style='font-size:11px; color:#9CA3AF;'>(Total {format_id_num(total_kwh, 1)} kWh / {unique_obs_hours} jam)</div>",
+            unsafe_allow_html=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -410,7 +525,7 @@ with row1_right:
         st.markdown(
             """
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                <div style="font-size:0.95rem; font-weight:700; color:#111827;">Status Operasional</div>
+                <div style="font-size:0.95rem; font-weight:700; color:#111827;">Sebaran Status Operasional</div>
                 <div style="font-size:11px; color:#6B7280; font-weight:500;">7 Hari Terakhir</div>
             </div>
             """,
@@ -428,15 +543,18 @@ with row1_right:
             off_kwh=off_kwh,
             total_label="Total Energi",
             total_val_str=total_kwh_rounded_str,
-            height=270,
+            height=250,
         )
         st.plotly_chart(donut_fig, use_container_width=True, config={"displayModeBar": False})
 
-        # Section: MAJOR STATUS (3 Box Kartu Kecil Berdampingan seperti Major Expenses di Gambar 1)
+        # AUD-03 FIX: Metrik A - Porsi Konsumsi Energi (kWh)
         st.markdown(
             """
-            <div style="font-size:11px; font-weight:700; color:#6B7280; letter-spacing:0.04em; text-transform:uppercase; margin:4px 0 8px 0;">
-                Rincian Status Mesin
+            <div style="display:flex; justify-content:space-between; align-items:center; margin:2px 0 6px 0;">
+                <span style="font-size:11px; font-weight:700; color:#6B7280; letter-spacing:0.04em; text-transform:uppercase;">
+                    A. Porsi Konsumsi Energi
+                </span>
+                <span style="font-size:10px; color:#9CA3AF;">Basis kWh</span>
             </div>
             """,
             unsafe_allow_html=True,
@@ -444,27 +562,63 @@ with row1_right:
 
         st.markdown(
             f"""
-            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:8px;">
-                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:10px; padding:8px 10px;">
-                    <div style="display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:#16A34A; margin-bottom:2px;">
+            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:6px; margin-bottom:10px;">
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; color:#16A34A; margin-bottom:2px;">
                         <span style="width:6px; height:6px; background:#16A34A; border-radius:50%;"></span> Running
                     </div>
-                    <div style="font-size:13px; font-weight:700; color:#111827;">{format_id_num(run_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
-                    <div style="font-size:10px; color:#6B7280; font-weight:500;">{format_id_num(pct_run_val, 1)}%</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(run_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
+                    <div style="font-size:11px; font-weight:700; color:#16A34A;">{format_id_num(pct_run_val, 1)}%</div>
                 </div>
-                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:10px; padding:8px 10px;">
-                    <div style="display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:#F59E0B; margin-bottom:2px;">
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; color:#F59E0B; margin-bottom:2px;">
                         <span style="width:6px; height:6px; background:#F59E0B; border-radius:50%;"></span> Idle
                     </div>
-                    <div style="font-size:13px; font-weight:700; color:#111827;">{format_id_num(idle_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
-                    <div style="font-size:10px; color:#6B7280; font-weight:500;">{format_id_num(pct_idle_val, 1)}%</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(idle_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
+                    <div style="font-size:11px; font-weight:700; color:#F59E0B;">{format_id_num(pct_idle_val, 1)}%</div>
                 </div>
-                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:10px; padding:8px 10px;">
-                    <div style="display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:#9CA3AF; margin-bottom:2px;">
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; color:#9CA3AF; margin-bottom:2px;">
                         <span style="width:6px; height:6px; background:#9CA3AF; border-radius:50%;"></span> Off
                     </div>
-                    <div style="font-size:13px; font-weight:700; color:#111827;">{format_id_num(off_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
-                    <div style="font-size:10px; color:#6B7280; font-weight:500;">{format_id_num(pct_off_val, 1)}%</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(off_kwh, 0)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kWh</span></div>
+                    <div style="font-size:11px; font-weight:700; color:#6B7280;">{format_id_num(pct_off_val, 1)}%</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # AUD-03 FIX: Metrik B - Porsi Durasi Operasional (Waktu/Readings)
+        st.markdown(
+            """
+            <div style="display:flex; justify-content:space-between; align-items:center; margin:4px 0 6px 0;">
+                <span style="font-size:11px; font-weight:700; color:#6B7280; letter-spacing:0.04em; text-transform:uppercase;">
+                    B. Porsi Durasi Operasional
+                </span>
+                <span style="font-size:10px; color:#9CA3AF;">Basis Waktu (Interval)</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown(
+            f"""
+            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:6px;">
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="font-size:11px; font-weight:600; color:#16A34A; margin-bottom:2px;">Running</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(pct_run_time, 1)}% <span style="font-size:10px; color:#6B7280; font-weight:500;">waktu</span></div>
+                    <div style="font-size:10px; color:#6B7280;">{format_id_num(run_readings, 0)} interval</div>
+                </div>
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="font-size:11px; font-weight:600; color:#F59E0B; margin-bottom:2px;">Idle</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(pct_idle_time, 1)}% <span style="font-size:10px; color:#6B7280; font-weight:500;">waktu</span></div>
+                    <div style="font-size:10px; color:#6B7280;">{format_id_num(idle_readings, 0)} interval</div>
+                </div>
+                <div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:6px 8px;">
+                    <div style="font-size:11px; font-weight:600; color:#9CA3AF; margin-bottom:2px;">Off</div>
+                    <div style="font-size:12px; font-weight:700; color:#111827;">{format_id_num(pct_off_time, 1)}% <span style="font-size:10px; color:#6B7280; font-weight:500;">waktu</span></div>
+                    <div style="font-size:10px; color:#6B7280;">{format_id_num(off_readings, 0)} interval</div>
                 </div>
             </div>
             """,
@@ -472,7 +626,7 @@ with row1_right:
         )
 
         st.markdown(
-            "<div style='padding-bottom:18px;'></div>",
+            "<div style='padding-bottom:10px;'></div>",
             unsafe_allow_html=True,
         )
 
@@ -584,34 +738,58 @@ with row2_c1:
 # --- Kolom 2: Patient Data Style (Utilisasi Daya & Kapasitas) ---
 with row2_c2:
     with st.container(border=True):
+        # AUD-01 FIX: Penanganan kapasitas nol / data kosong & dua indikator terpisah
+        is_cap_valid = util_res.get("is_valid", False)
+        cap_badge = f'<span class="badge-pill-blue">Kapasitas {format_id_num(total_rated_kw, 0)} kW</span>' if is_cap_valid else '<span class="badge-pill-red">Kapasitas Tidak Valid</span>'
+        cap_subtext = f"Kapasitas {format_id_num(total_rated_kw, 0)} kW" if is_cap_valid else "Kapasitas N/A"
+        avg_ratio_str = f"{format_id_num(utilisasi_pct, 1)}%" if is_cap_valid else "N/A"
+        cur_ratio_str = f"{format_id_num(cur_utilisasi_pct, 1)}%" if is_cap_valid else "N/A"
+        avg_bar_w = min(100.0, max(0.0, utilisasi_pct)) if is_cap_valid else 0.0
+        cur_bar_w = min(100.0, max(0.0, cur_utilisasi_pct)) if is_cap_valid else 0.0
+
         util_html = "".join([
             '<div style="min-height: 280px; display: flex; flex-direction: column; justify-content: space-between;">',
             '<div>',
             '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">',
-            '<div style="font-size:0.95rem; font-weight:700; color:#111827;">Utilisasi Daya</div>',
-            '<span class="badge-pill-blue">Daya Terpasang</span>',
+            '<div style="font-size:0.95rem; font-weight:700; color:#111827;">Utilisasi Daya Pabrik</div>',
+            cap_badge,
             '</div>',
-            '<div style="font-size:12px; color:#6B7280; margin-bottom:18px;">Beban saat ini terhadap kapasitas total pabrik</div>',
-            '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px;">',
-            '<div>',
-            '<span style="font-size:11px; color:#6B7280; font-weight:600; text-transform:uppercase;">Jam Terakhir</span>',
-            f'<div style="font-size:1.55rem; font-weight:800; color:#111827;">{format_id_num(cur_power, 1)} <span style="font-size:12px; font-weight:500; color:#6B7280;">kW</span></div>',
+            '<div style="font-size:11px; color:#6B7280; margin-bottom:10px;">Dua indikator evaluasi beban vs kapasitas terpasang</div>',
+
+            # Indikator 1: Rata-rata Periode Tersedia
+            '<div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:7px 10px; margin-bottom:8px;">',
+            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">',
+            '<span style="font-size:11px; font-weight:600; color:#4B5563;">1. Rata-rata Periode Tersedia</span>',
+            f'<span style="font-size:12px; font-weight:700; color:#1D6FF2;">{avg_ratio_str}</span>',
             '</div>',
-            '<div style="text-align:right;">',
-            '<span style="font-size:11px; color:#6B7280; font-weight:600; text-transform:uppercase;">Kapasitas</span>',
-            f'<div style="font-size:1.2rem; font-weight:700; color:#6B7280;">{format_id_num(total_rated_kw, 0)} <span style="font-size:12px; font-weight:500;">kW</span></div>',
+            '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">',
+            f'<span style="font-size:13px; font-weight:700; color:#111827;">{format_id_num(avg_power, 1)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kW</span></span>',
+            f'<span style="font-size:10px; color:#6B7280;">{cap_subtext}</span>',
             '</div>',
-            '</div>',
-            '<div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; color:#1D6FF2; margin-bottom:6px;">',
-            '<span>Rasio Beban</span>',
-            f'<span>{format_id_num(utilisasi_pct, 1)}%</span>',
-            '</div>',
-            '<div style="background:#F3F4F6; height:8px; border-radius:4px; overflow:hidden; margin-bottom:16px;">',
-            f'<div style="background:#1D6FF2; width:{min(100.0, utilisasi_pct):.1f}%; height:100%; border-radius:4px;"></div>',
+            '<div style="background:#E5E7EB; height:6px; border-radius:3px; overflow:hidden;">',
+            f'<div style="background:#1D6FF2; width:{avg_bar_w:.1f}%; height:100%; border-radius:3px;"></div>',
             '</div>',
             '</div>',
-            '<div style="display:flex; justify-content:space-between; padding-top:12px; border-top:1px solid #E5E8EF; font-size:12px;">',
-            f'<div><span style="color:#6B7280;">Min Beban:</span><b style="color:#111827; margin-left:3px;">{format_id_num(min_power, 1)} kW</b></div>',
+
+            # Indikator 2: Jam Terakhir Tersedia
+            '<div style="background:#F9FAFB; border:1px solid #E5E8EF; border-radius:8px; padding:7px 10px; margin-bottom:8px;">',
+            '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">',
+            '<span style="font-size:11px; font-weight:600; color:#4B5563;">2. Jam Terakhir Tersedia</span>',
+            f'<span style="font-size:12px; font-weight:700; color:#10B981;">{cur_ratio_str}</span>',
+            '</div>',
+            '<div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">',
+            f'<span style="font-size:13px; font-weight:700; color:#111827;">{format_id_num(cur_power, 1)} <span style="font-size:10px; color:#6B7280; font-weight:500;">kW</span></span>',
+            f'<span style="font-size:10px; color:#6B7280;">{cap_subtext}</span>',
+            '</div>',
+            '<div style="background:#E5E7EB; height:6px; border-radius:3px; overflow:hidden;">',
+            f'<div style="background:#10B981; width:{cur_bar_w:.1f}%; height:100%; border-radius:3px;"></div>',
+            '</div>',
+            '</div>',
+            '</div>',
+
+            # Bottom metrics
+            '<div style="display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid #E5E8EF; font-size:11px;">',
+            f'<div><span style="color:#6B7280;">Min:</span><b style="color:#111827; margin-left:3px;">{format_id_num(min_power, 1)} kW</b></div>',
             f'<div><span style="color:#6B7280;">Puncak:</span><b style="color:#1D6FF2; margin-left:3px;">{format_id_num(max_power, 1)} kW</b></div>',
             f'<div><span style="color:#6B7280;">Rata-rata:</span><b style="color:#111827; margin-left:3px;">{format_id_num(avg_power, 1)} kW</b></div>',
             '</div>',
