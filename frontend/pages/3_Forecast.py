@@ -19,6 +19,7 @@ try:
         get_forecast,
         get_energy,
         get_data_range,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from frontend.ui import (
@@ -34,6 +35,7 @@ except ImportError:
         get_forecast,
         get_energy,
         get_data_range,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from ui import (
@@ -47,6 +49,9 @@ except ImportError:
 # Tingkatkan batas waktu timeout runtime ke 45 detik agar kalkulasi 7 hari tidak terputus.
 if hasattr(ac, "TIMEOUT"):
     ac.TIMEOUT = 45
+
+model_info = get_model_info()
+active_ml_version = str(model_info.get("active_model_version", "unknown")).lower()
 
 try:
     st.set_page_config(
@@ -84,13 +89,20 @@ except Exception as exc:
 # ---------------------------------------------------------------------------
 # Header Halaman & Kontrol Pilihan Mesin + Horizon Prediksi
 # ---------------------------------------------------------------------------
+if active_ml_version == "v2":
+    version_badge_html = '<span class="badge-pill-blue" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: ML V2 (Re-trained)</span>'
+elif active_ml_version == "v1":
+    version_badge_html = '<span class="badge-pill-grey" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: ML V1 (Baseline)</span>'
+else:
+    version_badge_html = '<span class="badge-pill-amber" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: Unknown</span>'
+
 header_title_html = "".join([
     '<div style="margin: 0 0 14px 0; padding-bottom: 12px; border-bottom: 1px solid #E5E8EF;">',
     '<h1 style="color: #111827; font-size: 1.55rem; font-weight: 700; margin: 0 0 4px 0; letter-spacing: -0.02em;">',
-    'Forecast Konsumsi Energi',
+    f'Forecast Konsumsi Energi {version_badge_html}',
     '</h1>',
     '<div style="font-size: 13px; font-weight: 500; color: #6B7280;">',
-    'Prediksi beban energi per mesin menggunakan model ML (WIB)',
+    'Prediksi beban energi per mesin menggunakan model ML (WIB) — Dataset 100% sintetis (simulasi)',
     '</div>',
     '</div>',
 ])
@@ -127,7 +139,7 @@ with ctrl_c2:
 # ---------------------------------------------------------------------------
 try:
     with st.spinner(f"Memuat prediksi untuk {selected_machine_id} ({selected_hours} jam)..."):
-        forecast_res = get_forecast(selected_machine_id, hours=selected_hours, timeout=45)
+        forecast_res = get_forecast(selected_machine_id, hours=selected_hours, timeout=45, model_version=active_ml_version)
 except RuntimeError as exc:
     st.error(
         f"🚨 **Gagal memuat prediksi dari API Backend:**\n\n`{exc}`",
@@ -372,7 +384,7 @@ with st.container(border=True):
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">',
         '<div>',
         f'<h3 style="margin:0; font-size:1.05rem; font-weight:700; color:#111827;">Proyeksi Beban Konsumsi: {selected_machine_id}</h3>',
-        f'<div style="font-size:12px; color:#6B7280; font-weight:500;">Kurva komparasi data riil 72 jam terakhir terhadap proyeksi model {selected_hours} jam ke depan (WIB)</div>',
+        f'<div style="font-size:12px; color:#6B7280; font-weight:500;">Kurva komparasi data historis simulasi 72 jam terakhir terhadap proyeksi model {selected_hours} jam ke depan (WIB)</div>',
         '</div>',
         '</div>',
     ])
@@ -409,8 +421,16 @@ st.markdown(
 st.markdown("<div style='margin:1.2rem 0;'></div>", unsafe_allow_html=True)
 
 with st.expander("📊 Performa Model Forecast (Evaluasi Offline)"):
-    _eval_path = ROOT_DIR / "ml" / "forecast" / "hasil_evaluasi.csv"
-    _horizon_path = ROOT_DIR / "ml" / "forecast" / "hasil_evaluasi_horizon.csv"
+    if active_ml_version == "v2":
+        _eval_path = ROOT_DIR / "ml" / "experiments" / "v2" / "forecast_test_results.csv"
+        _horizon_path = ROOT_DIR / "ml" / "experiments" / "v2" / "forecast_horizon_metrics.csv"
+        _eval_title = "Evaluasi Held-Out Test Set (36 Hari Penuh: 25 Mei – 29 Juni 2026 UTC, 58.464 Sampel)"
+        _is_v2 = True
+    else:
+        _eval_path = ROOT_DIR / "ml" / "forecast" / "hasil_evaluasi.csv"
+        _horizon_path = ROOT_DIR / "ml" / "forecast" / "hasil_evaluasi_horizon.csv"
+        _eval_title = "Evaluasi Historis In-Sample / Baseline V1"
+        _is_v2 = False
 
     try:
         _df_eval = pd.read_csv(_eval_path)
@@ -420,33 +440,58 @@ with st.expander("📊 Performa Model Forecast (Evaluasi Offline)"):
         st.markdown(
             "".join([
                 '<div style="font-size:12px; color:#6B7280; margin-bottom:8px; line-height:1.5;">',
-                'Metrik evaluasi pada data uji. Model yang dipakai di aplikasi: <b>XGBoost</b>. '
-                'MAE/RMSE dalam <b>kWh per jam</b>.',
+                f'<b>{_eval_title}</b>. ',
+                'Model aktif yang dipakai inferensi: <b>XGBoost</b>. ' if not _is_v2 else 'Model aktif yang dipakai: <b>XGBoost (F-EXP-04 Re-trained)</b>. ',
+                'MAE/RMSE dalam <b>kWh per jam</b>. WAPE adalah metrik error (bukan akurasi).',
                 '</div>',
             ]),
             unsafe_allow_html=True,
         )
 
         _eval_rows = []
-        for _, _r in _df_eval.iterrows():
-            _is_used = str(_r["model"]).lower() == "xgboost"
-            _row_style = ' style="background:#EFF6FF;"' if _is_used else ""
-            _used_badge = ' <span class="badge-pill-blue">Dipakai</span>' if _is_used else ""
-            _eval_rows.append(
-                f'<tr{_row_style}>'
-                f'<td style="font-weight:600; color:#111827;">{_r["model"]}{_used_badge}</td>'
-                f'<td>{format_id_num(float(_r["MAE"]), 2)}</td>'
-                f'<td>{format_id_num(float(_r["RMSE"]), 2)}</td>'
-                f'<td>{format_id_num(float(_r["MAPE_%"]), 1)}%</td>'
-                f'<td>{format_id_num(float(_r["WAPE_%"]), 1)}%</td>'
-                '</tr>'
-            )
+        if _is_v2:
+            # V2 DataFrame: experiment_id, name, MAE, RMSE, MAPE_%, WAPE_%, n_samples, infer_time_s
+            for _, _r in _df_eval.iterrows():
+                _exp_id = str(_r.get("experiment_id", ""))
+                _is_used = _exp_id == "F-EXP-04"
+                _is_discarded = _exp_id == "F-EXP-05"
+                _row_style = ' style="background:#EFF6FF;"' if _is_used else ""
+                if _is_used:
+                    _status_badge = ' <span class="badge-pill-blue">Dipakai (Terpilih Validasi)</span>'
+                elif _is_discarded:
+                    _status_badge = ' <span class="badge-pill-amber">Tidak Dipakai (Gagal Validasi)</span>'
+                else:
+                    _status_badge = ' <span class="badge-pill-grey">Baseline</span>'
+
+                _eval_rows.append(
+                    f'<tr{_row_style}>'
+                    f'<td style="font-weight:600; color:#111827;">{_r.get("name", _exp_id)} ({_exp_id}){_status_badge}</td>'
+                    f'<td>{format_id_num(float(_r["MAE"]), 2)}</td>'
+                    f'<td>{format_id_num(float(_r["RMSE"]), 2)}</td>'
+                    f'<td>{format_id_num(float(_r["MAPE_%"]), 1)}%</td>'
+                    f'<td>{format_id_num(float(_r["WAPE_%"]), 1)}%</td>'
+                    '</tr>'
+                )
+        else:
+            for _, _r in _df_eval.iterrows():
+                _is_used = str(_r["model"]).lower() == "xgboost"
+                _row_style = ' style="background:#EFF6FF;"' if _is_used else ""
+                _used_badge = ' <span class="badge-pill-blue">Dipakai</span>' if _is_used else ""
+                _eval_rows.append(
+                    f'<tr{_row_style}>'
+                    f'<td style="font-weight:600; color:#111827;">{_r["model"]}{_used_badge}</td>'
+                    f'<td>{format_id_num(float(_r["MAE"]), 2)}</td>'
+                    f'<td>{format_id_num(float(_r["RMSE"]), 2)}</td>'
+                    f'<td>{format_id_num(float(_r["MAPE_%"]), 1)}%</td>'
+                    f'<td>{format_id_num(float(_r["WAPE_%"]), 1)}%</td>'
+                    '</tr>'
+                )
 
         st.markdown(
             "".join([
                 '<div class="data-table-container"><div style="overflow-x:auto;">',
                 '<table class="data-table">',
-                '<thead><tr><th>Model</th><th>MAE (kWh)</th><th>RMSE (kWh)</th><th>MAPE (%)</th><th>WAPE (%)</th></tr></thead>',
+                '<thead><tr><th>Model</th><th>MAE (kWh)</th><th>RMSE (kWh)</th><th>MAPE (%)</th><th>WAPE Error (%)</th></tr></thead>',
                 '<tbody>',
                 "".join(_eval_rows),
                 '</tbody></table></div></div>',
@@ -461,23 +506,41 @@ with st.expander("📊 Performa Model Forecast (Evaluasi Offline)"):
 
         if _df_horizon is not None and not _df_horizon.empty:
             _horizon_rows = []
-            for _, _r in _df_horizon.iterrows():
-                _xgb_mae = float(_r.get("XGBoost", 0.0))
-                _naive_mae = float(_r.get("SeasonalNaive(168h)", 0.0))
-                _improvement = ((_naive_mae - _xgb_mae) / _naive_mae * 100) if _naive_mae else 0.0
-                _horizon_rows.append(
-                    f'<tr>'
-                    f'<td style="font-weight:600; color:#111827;">{_r["bucket"]}</td>'
-                    f'<td>{format_id_num(_xgb_mae, 2)}</td>'
-                    f'<td>{format_id_num(_naive_mae, 2)}</td>'
-                    f'<td>{format_id_num(_improvement, 1)}%</td>'
-                    '</tr>'
-                )
+            if _is_v2:
+                # Kolom: MAE, RMSE, MAPE_%, WAPE_%, experiment_id, horizon_bucket
+                _df_f04 = _df_horizon[_df_horizon["experiment_id"] == "F-EXP-04"].set_index("horizon_bucket")
+                _df_f01 = _df_horizon[_df_horizon["experiment_id"] == "F-EXP-01"].set_index("horizon_bucket")
+                for _bucket in ["1-6 jam", "7-24 jam", "25-72 jam", "73-168 jam"]:
+                    if _bucket in _df_f04.index:
+                        _xgb_mae = float(_df_f04.loc[_bucket, "MAE"])
+                        _naive_mae = float(_df_f01.loc[_bucket, "MAE"]) if _bucket in _df_f01.index else 0.0
+                        _improvement = ((_naive_mae - _xgb_mae) / _naive_mae * 100) if _naive_mae else 0.0
+                        _horizon_rows.append(
+                            f'<tr>'
+                            f'<td style="font-weight:600; color:#111827;">{_bucket}</td>'
+                            f'<td>{format_id_num(_xgb_mae, 2)}</td>'
+                            f'<td>{format_id_num(_naive_mae, 2)}</td>'
+                            f'<td>{format_id_num(_improvement, 1)}%</td>'
+                            '</tr>'
+                        )
+            else:
+                for _, _r in _df_horizon.iterrows():
+                    _xgb_mae = float(_r.get("XGBoost", 0.0))
+                    _naive_mae = float(_r.get("SeasonalNaive(168h)", 0.0))
+                    _improvement = ((_naive_mae - _xgb_mae) / _naive_mae * 100) if _naive_mae else 0.0
+                    _horizon_rows.append(
+                        f'<tr>'
+                        f'<td style="font-weight:600; color:#111827;">{_r["bucket"]}</td>'
+                        f'<td>{format_id_num(_xgb_mae, 2)}</td>'
+                        f'<td>{format_id_num(_naive_mae, 2)}</td>'
+                        f'<td>{format_id_num(_improvement, 1)}%</td>'
+                        '</tr>'
+                    )
 
             st.markdown(
                 "".join([
                     '<div style="font-size:12px; color:#6B7280; margin:14px 0 6px 0; line-height:1.5;">',
-                    '<b>MAE per horizon</b> — perbandingan XGBoost vs baseline Seasonal Naive.',
+                    '<b>MAE per horizon</b> — perbandingan XGBoost terpilih vs baseline Seasonal Naive.',
                     '</div>',
                     '<div class="data-table-container"><div style="overflow-x:auto;">',
                     '<table class="data-table">',
@@ -490,6 +553,6 @@ with st.expander("📊 Performa Model Forecast (Evaluasi Offline)"):
             )
 
         st.caption(
-            "MAPE bisa terlihat tinggi karena banyak jam dengan konsumsi rendah; "
-            "WAPE lebih representatif untuk beban yang tidak rata."
+            "Catatan Ilmiah: Dataset adalah 100% data sintetis hasil generator simulasi industri. "
+            "WAPE mengukur persentase error terhadap total energi riil. MAPE sensitif terhadap konsumsi jam rendah."
         )

@@ -10,10 +10,10 @@ for path in (str(CURRENT_DIR), str(ROOT_DIR)):
         sys.path.insert(0, path)
 
 try:
-    from frontend.api_client import check_api
+    from frontend.api_client import check_api, get_model_info
     from frontend.ui import apply_theme
 except ImportError:
-    from api_client import check_api
+    from api_client import check_api, get_model_info
     from ui import apply_theme
 
 # ---------------------------------------------------------------------------
@@ -74,6 +74,54 @@ with st.sidebar:
                 '<div style="background: #FEF2F2; border: 1px solid #FEE2E2; border-radius: 8px; padding: 9px 12px; display: flex; align-items: center; gap: 9px;">',
                 '<span style="height: 8px; width: 8px; background-color: #EF4444; border-radius: 50%; display: inline-block;"></span>',
                 '<span style="color: #991B1B; font-weight: 600; font-size: 0.82rem;">Backend Terputus</span>',
+                '</div>',
+            ]),
+            unsafe_allow_html=True,
+        )
+
+    # Indikator Versi Model ML
+    st.markdown("<div style='margin-top: 0.75rem;'></div>", unsafe_allow_html=True)
+    st.markdown(
+        '<div style="font-size: 0.75rem; font-weight: 600; color: #6B7280; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;">Versi Model ML</div>',
+        unsafe_allow_html=True,
+    )
+    model_info = get_model_info()
+    active_v = str(model_info.get("active_model_version", "unknown")).lower()
+    if active_v == "v2":
+        st.markdown(
+            "".join([
+                '<div style="background: #EFF6FF; border: 1px solid #DBEAFE; border-radius: 8px; padding: 8px 12px;">',
+                '<div style="display: flex; align-items: center; gap: 8px;">',
+                '<span style="height: 8px; width: 8px; background-color: #2563EB; border-radius: 50%; display: inline-block;"></span>',
+                '<span style="color: #1E40AF; font-weight: 700; font-size: 0.82rem;">ML V2 (Re-trained)</span>',
+                '</div>',
+                '<div style="font-size: 0.68rem; color: #3B82F6; margin-top: 3px;">Hybrid Anomaly + XGBoost V2</div>',
+                '</div>',
+            ]),
+            unsafe_allow_html=True,
+        )
+    elif active_v == "v1":
+        st.markdown(
+            "".join([
+                '<div style="background: #F3F4F6; border: 1px solid #E5E7EB; border-radius: 8px; padding: 8px 12px;">',
+                '<div style="display: flex; align-items: center; gap: 8px;">',
+                '<span style="height: 8px; width: 8px; background-color: #6B7280; border-radius: 50%; display: inline-block;"></span>',
+                '<span style="color: #374151; font-weight: 700; font-size: 0.82rem;">ML V1 (Baseline)</span>',
+                '</div>',
+                '<div style="font-size: 0.68rem; color: #6B7280; margin-top: 3px;">Isolation Forest + XGBoost V1</div>',
+                '</div>',
+            ]),
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            "".join([
+                '<div style="background: #FFFBEB; border: 1px solid #FEF3C7; border-radius: 8px; padding: 8px 12px;">',
+                '<div style="display: flex; align-items: center; gap: 8px;">',
+                '<span style="height: 8px; width: 8px; background-color: #D97706; border-radius: 50%; display: inline-block;"></span>',
+                '<span style="color: #92400E; font-weight: 700; font-size: 0.82rem;">ML Version: Unknown</span>',
+                '</div>',
+                '<div style="font-size: 0.68rem; color: #B45309; margin-top: 3px;">Tidak dapat mendeteksi backend</div>',
                 '</div>',
             ]),
             unsafe_allow_html=True,

@@ -21,6 +21,7 @@ try:
         get_waste_alerts,
         get_energy,
         get_data_range,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from frontend.ui import (
@@ -42,6 +43,7 @@ except ImportError:
         get_waste_alerts,
         get_energy,
         get_data_range,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from ui import (
@@ -72,12 +74,15 @@ apply_theme()
 WIB_TZ = ZoneInfo("Asia/Jakarta")
 UTC_TZ = ZoneInfo("UTC")
 
+model_info = get_model_info()
+active_ml_version = str(model_info.get("active_model_version", "unknown")).lower()
+
 
 # ---------------------------------------------------------------------------
 # Fungsi Cache untuk Mengambil Data 7 Hari Terakhir (paralel per mesin)
 # ---------------------------------------------------------------------------
 @st.cache_data(ttl=600, show_spinner=False)
-def load_overview_data(start_utc_iso: str, end_utc_iso: str):
+def load_overview_data(start_utc_iso: str, end_utc_iso: str, model_version: str = "v1"):
     s_utc = datetime.fromisoformat(start_utc_iso)
     e_utc = datetime.fromisoformat(end_utc_iso)
 
@@ -112,7 +117,7 @@ def load_overview_data(start_utc_iso: str, end_utc_iso: str):
 
     def _fetch_alerts(m: dict) -> tuple[list[dict], bool]:
         mid = m["machine_id"]
-        res = get_waste_alerts(mid, start=s_utc, end=e_utc, timeout=45)
+        res = get_waste_alerts(mid, start=s_utc, end=e_utc, timeout=45, model_version=model_version)
         alerts = res.get("alerts", [])
         is_mock = bool(res.get("is_mock"))
         return alerts, is_mock
@@ -140,7 +145,7 @@ def load_overview_data(start_utc_iso: str, end_utc_iso: str):
 
 
 # ---------------------------------------------------------------------------
-# Inisialisasi Rentang Data 7 Hari Terakhir Berdasarkan Data Riil Backend
+# Inisialisasi Rentang Data 7 Hari Terakhir Berdasarkan Data Historis Simulasi Backend
 # ---------------------------------------------------------------------------
 try:
     s_dt_raw, e_dt_raw = get_data_range()
@@ -172,7 +177,7 @@ try:
             total_rated_kw,
             data_is_truncated,
             failed_machines,
-        ) = load_overview_data(query_start_utc.isoformat(), query_end_utc.isoformat())
+        ) = load_overview_data(query_start_utc.isoformat(), query_end_utc.isoformat(), model_version=active_ml_version)
 
         if failed_machines:
             st.warning(f"⚠️ Gagal mengambil data dari mesin: {', '.join(failed_machines)}. Data yang ditampilkan mungkin tidak lengkap.")

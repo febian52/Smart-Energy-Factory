@@ -36,12 +36,28 @@ def _load_artifact() -> dict[str, Any]:
     return data
 
 
-def _derive_shift(hour_series: pd.Series) -> pd.Series:
-    return np.where(
-        (hour_series >= 6) & (hour_series <= 13),
-        1,
-        np.where((hour_series >= 14) & (hour_series <= 21), 2, 3),
-    )
+def _derive_shift_and_date(ts_series: pd.Series) -> tuple[pd.Series, pd.Series]:
+    """
+    Menurunkan shift operasional pabrik dan tanggal shift sesuai standar schema.md:
+    1 hari = 3 shift WIB:
+      Shift 1: 07:00 - 15:00 WIB
+      Shift 2: 15:00 - 23:00 WIB
+      Shift 3: 23:00 - 07:00 WIB (hari berikutnya, tanggal tetap tanggal hari mulai)
+    """
+    ts_wib = pd.to_datetime(ts_series, utc=True) + pd.Timedelta(hours=7)
+    h_wib = ts_wib.dt.hour
+    dates_vals = ts_wib.dt.strftime("%Y-%m-%d").to_numpy(copy=True)
+
+    shifts = pd.Series(3, index=ts_series.index)
+    shifts[(h_wib >= 7) & (h_wib < 15)] = 1
+    shifts[(h_wib >= 15) & (h_wib < 23)] = 2
+
+    # Shift 3 sebelum pukul 07:00 WIB bertanggal hari sebelumnya saat shift dimulai
+    mask_s3_early = ((shifts == 3) & (h_wib < 7)).to_numpy()
+    prev_dates = (ts_wib - pd.Timedelta(days=1)).dt.strftime("%Y-%m-%d").to_numpy()
+    dates_vals[mask_s3_early] = prev_dates[mask_s3_early]
+
+    return shifts, pd.Series(dates_vals, index=ts_series.index)
 
 
 def _fetch_from_db(machine_id: str, start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> pd.DataFrame:
@@ -74,8 +90,9 @@ def _fetch_from_db(machine_id: str, start_ts: pd.Timestamp, end_ts: pd.Timestamp
 
     if "units_produced" not in df.columns:
         ts = pd.to_datetime(df["timestamp"], utc=True)
-        df["date"] = ts.dt.strftime("%Y-%m-%d")
-        df["shift"] = _derive_shift(ts.dt.hour)
+        shifts, dates = _derive_shift_and_date(ts)
+        df["date"] = dates
+        df["shift"] = shifts
         logs = list(db["production_logs"].find({"machine_id": machine_id}))
         if logs:
             logs_df = pd.DataFrame(logs)

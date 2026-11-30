@@ -23,6 +23,7 @@ try:
         get_waste_alerts,
         get_data_range,
         get_energy,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from frontend.ui import (
@@ -38,6 +39,7 @@ except ImportError:
         get_waste_alerts,
         get_data_range,
         get_energy,
+        get_model_info,
         TARIF_PER_KWH,
     )
     from ui import (
@@ -62,6 +64,9 @@ apply_theme()
 
 WIB_TZ = ZoneInfo("Asia/Jakarta")
 UTC_TZ = ZoneInfo("UTC")
+
+model_info = get_model_info()
+active_ml_version = str(model_info.get("active_model_version", "unknown")).lower()
 
 # ---------------------------------------------------------------------------
 # Helper: Badge severity
@@ -94,15 +99,22 @@ except Exception as exc:
 # ---------------------------------------------------------------------------
 # Header Halaman
 # ---------------------------------------------------------------------------
+if active_ml_version == "v2":
+    version_badge_html = '<span class="badge-pill-blue" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: ML V2 (Hybrid IF + Rules)</span>'
+elif active_ml_version == "v1":
+    version_badge_html = '<span class="badge-pill-grey" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: ML V1 (Baseline IF)</span>'
+else:
+    version_badge_html = '<span class="badge-pill-amber" style="font-size:0.75rem; vertical-align:middle; margin-left:8px;">Model Aktif: Unknown</span>'
+
 st.markdown(
-    """
+    f"""
     <div style="margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #E5E8EF;">
         <h1 style="color: #111827; font-size: 1.55rem; font-weight: 700; margin: 0 0 4px 0; letter-spacing: -0.02em;">
-            Peringatan Pemborosan Energi (Waste Alerts)
+            Peringatan Pemborosan Energi (Waste Alerts) {version_badge_html}
         </h1>
         <p style="color: #6B7280; font-size: 0.88rem; margin: 0; max-width: 850px; line-height: 1.5;">
-            Deteksi otomatis pemborosan konsumsi daya listrik berdasarkan model anomali operasional:
-            kondisi tanpa beban (Idle Waste), beban berlebih di atas rated power, dan anomali pola shift kerja.
+            Deteksi otomatis pemborosan konsumsi daya listrik berdasarkan model anomali operasional (Dataset 100% sintetis simulasi):
+            kondisi tanpa beban (Idle Waste), beban lonjakan sesaat (Spike), dan anomali pola shift kerja.
         </p>
     </div>
     """,
@@ -161,7 +173,7 @@ utc_end   = wib_end.astimezone(UTC_TZ).replace(tzinfo=None)
 # 3. Ambil Data Alert dari API (Paralel, Cache & Timeout 45s per Request)
 # ---------------------------------------------------------------------------
 @st.cache_data(ttl=600, show_spinner=False)
-def load_waste_alerts_parallel(target_machines_tuple: tuple[str, ...], s_iso: str, e_iso: str):
+def load_waste_alerts_parallel(target_machines_tuple: tuple[str, ...], s_iso: str, e_iso: str, model_version: str = "v1"):
     s = datetime.fromisoformat(s_iso) if s_iso else None
     e = datetime.fromisoformat(e_iso) if e_iso else None
 
@@ -171,7 +183,7 @@ def load_waste_alerts_parallel(target_machines_tuple: tuple[str, ...], s_iso: st
     success_machines: list[str] = []
 
     def _fetch_one(mid: str) -> tuple[str, dict]:
-        res = get_waste_alerts(mid, start=s, end=e, timeout=45)
+        res = get_waste_alerts(mid, start=s, end=e, timeout=45, model_version=model_version)
         return mid, res
 
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -231,6 +243,7 @@ with st.spinner("Memuat data peringatan pemborosan (waste alerts)..."):
         tuple(target_machines),
         utc_start.isoformat(),
         utc_end.isoformat(),
+        model_version=active_ml_version,
     )
 
 # Konversi ke DataFrame sebelum render filter severity dinamis
@@ -830,65 +843,177 @@ with tab_analisis:
 st.markdown("<div style='margin:1.2rem 0;'></div>", unsafe_allow_html=True)
 
 with st.expander("📊 Performa Model Deteksi Anomali (Evaluasi Offline)"):
-    _eval_path = ROOT_DIR / "ml" / "anomaly" / "eval_summary.json"
-
-    try:
-        with open(_eval_path, "r", encoding="utf-8") as _f:
-            _eval = json.load(_f)
-    except Exception as exc:
-        st.caption(f"File evaluasi model tidak ditemukan atau tidak bisa dibaca: {exc}")
+    if active_ml_version == "v2":
+        _test_results_path = ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_test_results.csv"
+        _cm_path = ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_confusion_matrix.json"
+        _per_class_path = ROOT_DIR / "ml" / "experiments" / "v2" / "anomaly_per_class_metrics.csv"
+        _eval_title = "Evaluasi Held-Out Test Set (36 Hari Penuh: 25 Mei – 30 Juni 2026 UTC, 124.416 Sampel)"
+        _is_v2 = True
     else:
-        _precision = float(_eval.get("precision", 0.0))
-        _recall = float(_eval.get("recall", 0.0))
-        _f1 = float(_eval.get("f1_score", 0.0))
-        _cm = _eval.get("confusion_matrix") or [[0, 0], [0, 0]]
-        _tn, _fp = _cm[0]
-        _fn, _tp = _cm[1]
+        _eval_path = ROOT_DIR / "ml" / "anomaly" / "eval_summary.json"
+        _eval_title = "Evaluasi Historis In-Sample (Sampel 30 Hari: 103.680 Sampel)"
+        _is_v2 = False
 
-        _metric_cols = st.columns(3)
-        _metric_specs = [
-            ("Precision", _precision, "badge-pill-blue"),
-            ("Recall", _recall, "badge-pill-green"),
-            ("F1-Score", _f1, "badge-pill-amber"),
-        ]
-        for _col, (_label, _value, _badge_cls) in zip(_metric_cols, _metric_specs):
-            with _col:
-                st.markdown(
-                    "".join([
-                        '<div class="kpi-card" style="height:100%;">',
-                        f'<div class="kpi-label">{_label}</div>',
-                        f'<div><span class="kpi-val">{format_id_num(_value * 100, 1)}</span><span class="kpi-unit">%</span></div>',
-                        f'<div class="kpi-sub"><span class="{_badge_cls}">Evaluasi data uji</span></div>',
-                        '</div>',
-                    ]),
-                    unsafe_allow_html=True,
+    if _is_v2:
+        try:
+            _df_res = pd.read_csv(_test_results_path)
+            with open(_cm_path, "r", encoding="utf-8") as _fcm:
+                _cm_dict = json.load(_fcm)
+            _df_per_class = pd.read_csv(_per_class_path)
+        except Exception as exc:
+            st.caption(f"File evaluasi anomali V2 tidak ditemukan atau tidak bisa dibaca: {exc}")
+        else:
+            # Model terpilih: EXP-05 (Hybrid IF + Domain Rules)
+            _exp05_row = _df_res[_df_res["experiment_id"] == "EXP-05"].iloc[0]
+            _precision = float(_exp05_row["precision"])
+            _recall = float(_exp05_row["recall"])
+            _f1 = float(_exp05_row["f1"])
+            _accuracy = float(_exp05_row["accuracy"])
+            _tp = int(_exp05_row["tp"])
+            _fp = int(_exp05_row["fp"])
+            _tn = int(_exp05_row["tn"])
+            _fn = int(_exp05_row["fn"])
+            _total_rows = _tp + _fp + _tn + _fn
+
+            _metric_cols = st.columns(3)
+            _metric_specs = [
+                ("Precision", _precision, "badge-pill-blue", "Porsi deteksi anomali yang benar"),
+                ("Recall", _recall, "badge-pill-green", "Sensitivitas deteksi anomali riil"),
+                ("F1-Score", _f1, "badge-pill-amber", "Keseimbangan harmonik Precision & Recall"),
+            ]
+            for _col, (_label, _value, _badge_cls, _desc) in zip(_metric_cols, _metric_specs):
+                with _col:
+                    st.markdown(
+                        "".join([
+                            '<div class="kpi-card" style="height:100%;">',
+                            f'<div class="kpi-label">{_label}</div>',
+                            f'<div><span class="kpi-val">{format_id_num(_value * 100, 2)}</span><span class="kpi-unit">%</span></div>',
+                            f'<div class="kpi-sub"><span class="{_badge_cls}">Held-Out Test Set V2</span></div>',
+                            f'<div style="font-size:0.7rem; color:#6B7280; margin-top:4px;">{_desc}</div>',
+                            '</div>',
+                        ]),
+                        unsafe_allow_html=True,
+                    )
+
+            st.markdown(
+                "".join([
+                    '<div style="font-size:12px; color:#6B7280; margin:10px 0 6px 0; line-height:1.5;">',
+                    f'<b>{_eval_title}</b> · Model: <b>Hybrid Isolation Forest + Domain Rules (EXP-05)</b><br>',
+                    f'Total sampel held-out test: <b>{format_id_num(_total_rows, 0)}</b> baris · ',
+                    f'False Positive pada status off: <b>0 baris (0,0%)</b>.',
+                    '</div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+
+            st.markdown(
+                "".join([
+                    '<div class="data-table-container"><div style="overflow-x:auto;">',
+                    '<table class="data-table">',
+                    '<thead><tr><th>Confusion Matrix (Test Set)</th><th>Prediksi Normal</th><th>Prediksi Anomali</th></tr></thead>',
+                    '<tbody>',
+                    f'<tr><td style="font-weight:600; color:#111827;">Aktual Normal ({format_id_num(_tn + _fp, 0)})</td><td>{format_id_num(_tn, 0)} (TN)</td><td>{format_id_num(_fp, 0)} (FP)</td></tr>',
+                    f'<tr><td style="font-weight:600; color:#111827;">Aktual Anomali ({format_id_num(_fn + _tp, 0)})</td><td>{format_id_num(_fn, 0)} (FN)</td><td>{format_id_num(_tp, 0)} (TP)</td></tr>',
+                    '</tbody></table></div></div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+
+            # Perbandingan EXP-01 vs EXP-05
+            _comp_rows = []
+            for _, _r in _df_res.iterrows():
+                _is_sel = _r["experiment_id"] == "EXP-05"
+                _bg = ' style="background:#EFF6FF;"' if _is_sel else ""
+                _badge = ' <span class="badge-pill-blue">Model Aktif (Terpilih)</span>' if _is_sel else ' <span class="badge-pill-grey">Baseline Re-trained</span>'
+                _comp_rows.append(
+                    f'<tr{_bg}>'
+                    f'<td style="font-weight:600; color:#111827;">{_r["name"]} ({_r["experiment_id"]}){_badge}</td>'
+                    f'<td>{format_id_num(float(_r["precision"]) * 100, 2)}%</td>'
+                    f'<td>{format_id_num(float(_r["recall"]) * 100, 2)}%</td>'
+                    f'<td>{format_id_num(float(_r["f1"]) * 100, 2)}%</td>'
+                    f'<td>{format_id_num(int(_r["fp"]), 0)}</td>'
+                    f'<td>{format_id_num(float(_r["fpr"]) * 100, 2)}%</td>'
+                    '</tr>'
                 )
 
-        st.markdown(
-            "".join([
-                '<div style="font-size:12px; color:#6B7280; margin:10px 0 6px 0; line-height:1.5;">',
-                f'Isolation Forest dengan <b>contamination {format_id_num(float(_eval.get("contamination", 0.0)) * 100, 0)}%</b> · ',
-                f'<b>{format_id_num(_eval.get("detected_anomalies", 0), 0)}</b> anomali terdeteksi dari ',
-                f'<b>{format_id_num(_eval.get("total_rows", 0), 0)}</b> baris data uji.',
-                '</div>',
-            ]),
-            unsafe_allow_html=True,
-        )
+            st.markdown(
+                "".join([
+                    '<div style="font-size:12px; color:#6B7280; margin:14px 0 6px 0; line-height:1.5;">',
+                    '<b>Perbandingan Eksperimen pada Test Set</b>:',
+                    '</div>',
+                    '<div class="data-table-container"><div style="overflow-x:auto;">',
+                    '<table class="data-table">',
+                    '<thead><tr><th>Eksperimen</th><th>Precision</th><th>Recall</th><th>F1-Score</th><th>False Positives</th><th>FPR (%)</th></tr></thead>',
+                    '<tbody>',
+                    "".join(_comp_rows),
+                    '</tbody></table></div></div>',
+                ]),
+                unsafe_allow_html=True,
+            )
 
-        st.markdown(
-            "".join([
-                '<div class="data-table-container"><div style="overflow-x:auto;">',
-                '<table class="data-table">',
-                '<thead><tr><th>Confusion Matrix</th><th>Prediksi Normal</th><th>Prediksi Anomali</th></tr></thead>',
-                '<tbody>',
-                f'<tr><td style="font-weight:600; color:#111827;">Aktual Normal</td><td>{format_id_num(_tn, 0)} (TN)</td><td>{format_id_num(_fp, 0)} (FP)</td></tr>',
-                f'<tr><td style="font-weight:600; color:#111827;">Aktual Anomali</td><td>{format_id_num(_fn, 0)} (FN)</td><td>{format_id_num(_tp, 0)} (TP)</td></tr>',
-                '</tbody></table></div></div>',
-            ]),
-            unsafe_allow_html=True,
-        )
+            st.caption(
+                "Catatan Ilmiah: Dataset adalah 100% data sintetis hasil generator simulasi industri. "
+                "Metrik dihitung ketat pada 124.416 baris held-out test set tanpa data leakage. "
+                "Deteksi running_no_production menggunakan verifikasi retrospektif log produksi akhir shift (retrospective shift-level)."
+            )
+    else:
+        try:
+            with open(_eval_path, "r", encoding="utf-8") as _f:
+                _eval = json.load(_f)
+        except Exception as exc:
+            st.caption(f"File evaluasi model tidak ditemukan atau tidak bisa dibaca: {exc}")
+        else:
+            _precision = float(_eval.get("precision", 0.0))
+            _recall = float(_eval.get("recall", 0.0))
+            _f1 = float(_eval.get("f1_score", 0.0))
+            _cm = _eval.get("confusion_matrix") or [[0, 0], [0, 0]]
+            _tn, _fp = _cm[0]
+            _fn, _tp = _cm[1]
 
-        st.caption(
-            "Metrik dihitung pada data uji berlabel (ground truth), bukan data produksi. "
-            "Model yang dipakai: Isolation Forest."
-        )
+            _metric_cols = st.columns(3)
+            _metric_specs = [
+                ("Precision", _precision, "badge-pill-blue"),
+                ("Recall", _recall, "badge-pill-green"),
+                ("F1-Score", _f1, "badge-pill-amber"),
+            ]
+            for _col, (_label, _value, _badge_cls) in zip(_metric_cols, _metric_specs):
+                with _col:
+                    st.markdown(
+                        "".join([
+                            '<div class="kpi-card" style="height:100%;">',
+                            f'<div class="kpi-label">{_label}</div>',
+                            f'<div><span class="kpi-val">{format_id_num(_value * 100, 1)}</span><span class="kpi-unit">%</span></div>',
+                            f'<div class="kpi-sub"><span class="{_badge_cls}">Evaluasi Historis In-Sample</span></div>',
+                            '</div>',
+                        ]),
+                        unsafe_allow_html=True,
+                    )
+
+            st.markdown(
+                "".join([
+                    '<div style="font-size:12px; color:#6B7280; margin:10px 0 6px 0; line-height:1.5;">',
+                    f'<b>{_eval_title}</b> · Isolation Forest dengan <b>contamination {format_id_num(float(_eval.get("contamination", 0.0)) * 100, 0)}%</b> · ',
+                    f'<b>{format_id_num(_eval.get("detected_anomalies", 0), 0)}</b> anomali terdeteksi dari ',
+                    f'<b>{format_id_num(_eval.get("total_rows", 0), 0)}</b> baris evaluasi.',
+                    '</div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+
+            st.markdown(
+                "".join([
+                    '<div class="data-table-container"><div style="overflow-x:auto;">',
+                    '<table class="data-table">',
+                    '<thead><tr><th>Confusion Matrix</th><th>Prediksi Normal</th><th>Prediksi Anomali</th></tr></thead>',
+                    '<tbody>',
+                    f'<tr><td style="font-weight:600; color:#111827;">Aktual Normal</td><td>{format_id_num(_tn, 0)} (TN)</td><td>{format_id_num(_fp, 0)} (FP)</td></tr>',
+                    f'<tr><td style="font-weight:600; color:#111827;">Aktual Anomali</td><td>{format_id_num(_fn, 0)} (FN)</td><td>{format_id_num(_tp, 0)} (TP)</td></tr>',
+                    '</tbody></table></div></div>',
+                ]),
+                unsafe_allow_html=True,
+            )
+
+            st.caption(
+                "Catatan Ilmiah: Metrik historis V1 dievaluasi secara in-sample pada baseline awal. "
+                "Dataset adalah 100% data sintetis generator simulasi industri."
+            )

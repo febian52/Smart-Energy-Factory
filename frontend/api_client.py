@@ -58,9 +58,41 @@ except ImportError:
 def _cache(fn):
     """Dekorator cache: pakai st.cache_data TTL 60 s jika Streamlit jalan,
     jika tidak kembalikan fungsi apa adanya."""
+    # Tambahan: cache_key_func atau argumen helper jika diperlukan
     if _HAS_ST:
         return st.cache_data(ttl=60, show_spinner=False)(fn)
     return fn
+
+
+def get_model_info(timeout: int = 5) -> dict:
+    """
+    GET /model-info
+    Mendeteksi versi model ML yang aktif di backend (v1 atau v2).
+    Mengembalikan dict, fallback ke 'unknown' jika backend offline atau versi lama.
+    """
+    default_unknown = {
+        "status": "unknown",
+        "active_model_version": "unknown",
+        "anomaly_model": "Tidak diketahui",
+        "forecast_model": "Tidak diketahui",
+        "is_mock": USE_MOCK,
+    }
+    if USE_MOCK:
+        return {
+            "status": "ok",
+            "active_model_version": "v1",
+            "anomaly_model": "Mock Isolation Forest V1",
+            "forecast_model": "Mock XGBoost V1",
+            "is_mock": True,
+        }
+    try:
+        data = _get("/model-info", timeout=timeout)
+        if isinstance(data, dict) and "active_model_version" in data:
+            return data
+        return default_unknown
+    except Exception as exc:
+        logger.warning("Gagal mendeteksi model info: %s", exc)
+        return default_unknown
 
 
 # ---------------------------------------------------------------------------
@@ -404,7 +436,7 @@ def get_summary() -> dict:
 
 
 @_cache
-def get_forecast(machine_id: str, hours: int = 24, timeout: Optional[int] = None) -> dict:
+def get_forecast(machine_id: str, hours: int = 24, timeout: Optional[int] = None, model_version: Optional[str] = None) -> dict:
     """
     GET /forecast/{machine_id}?hours_ahead={hours}
     Kembalikan dict berisi:
@@ -413,12 +445,16 @@ def get_forecast(machine_id: str, hours: int = 24, timeout: Optional[int] = None
 
     Fallback ke mock HANYA jika backend mengembalikan HTTP 503.
     Error lain (koneksi putus, 4xx, 5xx lain) → tetap lempar RuntimeError.
+    model_version disertakan dalam signature untuk partisi cache per versi model.
     """
     if USE_MOCK:
         return _mock_forecast(machine_id, hours)
     try:
         raw = _get(f"/forecast/{machine_id}", params={"hours_ahead": hours}, timeout=timeout)
-        return _normalize_forecast(raw, machine_id, hours)
+        res = _normalize_forecast(raw, machine_id, hours)
+        if isinstance(res, dict) and model_version:
+            res["model_version"] = model_version
+        return res
     except RuntimeError as exc:
         status = getattr(exc, "status_code", None)
         if status == 503:
@@ -435,6 +471,7 @@ def get_waste_alerts(
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
     timeout: Optional[int] = None,
+    model_version: Optional[str] = None,
 ) -> dict:
     """
     GET /waste-alerts?machine_id=...&start=...&end=...
@@ -444,6 +481,7 @@ def get_waste_alerts(
 
     Fallback ke mock HANYA jika backend mengembalikan HTTP 503.
     Error lain (koneksi putus, 4xx, 5xx lain) → tetap lempar RuntimeError.
+    model_version disertakan dalam signature untuk partisi cache per versi model.
     """
     if USE_MOCK:
         return {"alerts": _mock_waste_alerts(machine_id, start, end), "is_mock": True}
